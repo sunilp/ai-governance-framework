@@ -381,7 +381,7 @@ Response SLAs depend on severity, not tier. Any incident on a T1 system that rea
 - a change to its autonomy or tool authority;
 - a change in the regulatory environment that applies to it.
 
-A material change triggers the re-tiering check and revalidation (RV-003) before release. A minor prompt version is not material on its own: it takes peer review and the evaluation suite at the pull request gate. The change record states the classification and who approved it. When in doubt, treat the change as material. Every other document that says "material change" means this definition.
+A material change triggers the re-tiering check and revalidation (RV-003) before release. A minor prompt version is not material on its own: it takes peer review (self-review at T4) and the evaluation suite at the pull request gate. The change record states the classification and who approved it. When in doubt, treat the change as material. Every other document that says "material change" means this definition.
 
 **Gate criteria:** Review completed within cadence, risk re-assessment (re-tiering check) done, model card updated, revalidation done for material changes, regulatory impact assessed.
 
