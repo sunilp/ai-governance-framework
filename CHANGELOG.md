@@ -8,6 +8,27 @@ Control IDs are stable. A retired control keeps its ID, is marked retired in `co
 
 Regulatory documents carry a "Status as of" line. CI warns when one is older than 90 days and fails after 180 days.
 
+## 2.5.0 (16 December 2026)
+
+A minor release. It makes the reference gate say what a pass means, check the roles recorded as signing the deployment approval, and tell "could not run" apart from "failed". It came from an outside review of the framework and the Lab guide built on it. No controls were added or retired, and no threshold changed.
+
+### Added
+- **What a pass means, beside the pass.** The gate's summary now says what the evidence amounts to (`complete`, `complete-with-exceptions`, `pending-sign-off` or `incomplete`) and, on a pass, that every required check passed or is covered by a valid exception, and that the gate does not judge adequacy or verify signatures. `gate-result.json` carries the same as `evidence`, with `judged: false`. The [example run](reference-implementations/README.md#example-run-customer-service-chatbot) puts the nine "Gap in this example" placeholders next to the PASS and says the release would stay on hold.
+- **Deployment signers.** `co_sign_when` in [tiers.yaml](policy/tiers.yaml) adds co-signers by system type. T1 deployment now reads `co_sign: [ciso]` and `co_sign_when: {personal-data: [dpo]}`, which states in data the DPO condition the text already gave. A system's `governance.yaml` can record the roles that signed DA-002 in `approvals.deployment`, and the gate fails a release that leaves out a role the tier requires. It reads the roles as recorded; it cannot verify a signature. Before sign-off it lists the roles as pending. Without `approvals` it warns and does not check, so a pack that passed under gate 1.0.0 still passes unless it has an `approvals` block, a `schema_version` other than 1, or a gated segment with no results (below). If you vendor the framework, update `policy/tiers.yaml` with the gate: the 2.4 file lists the DPO under `co_sign`, so the new gate would require the DPO for every T1 system. The other way round, your own tooling that reads T1 `co_sign` directly no longer sees `dpo` there; read `co_sign_when` too. The [README workflow](reference-implementations/README.md#use-it-in-github-actions) gains the DPO approval job.
+- **Schemas** for `governance.yaml` ([governance.schema.json](schemas/governance.schema.json)) and the eval report ([eval-report.schema.json](schemas/eval-report.schema.json)). `tools/check.py` validates the example, the eval report it names, and the template.
+- **Fifteen gate tests**, 40 in all: five signer cases, a changed evidence file changing the pack digest, a zero cap failing on one unsafe action, a segment reported at 99 cases and gated at 100, a gated segment with no results, an exception on its expiry day and the day after, unknown and boolean schema versions, a bad `--today`, and the summary's wording.
+
+### Changed
+- **Exit codes.** The gate exits 2 when it cannot run: `governance.yaml` or the framework copy cannot be read, `governance.yaml` has a schema version it does not read, or `--today` is not a date. `gate-result.json` then has `error: true`, and `result` is still `fail`. It used to exit 1 for both. Eval report problems still fail EV-001 with exit 1. Gate version 1.1.0.
+- **Schema versions.** A `governance.yaml` or eval report with a `schema_version` other than the integer 1 is refused instead of read as if it were 1.
+- **Segments.** A segment large enough to gate that records no results now fails EV-001. It used to pass with nothing checked.
+
+### Fixed
+- **Example chronology.** The chatbot's eval report, dated 8 January 2026, cited the red-team RT-2026-CS-001 of 11 February. The note now cites only the November red-team; the February one stays in the case file's operations log.
+- **Placeholder labels.** The chatbot's `governance.yaml` says that all 44 evidence files are placeholders, not only the nine gaps. DA-003's placeholder says the example stores no `gate-result.json`, and where to see one.
+
+Control records changed: none. Policy changed: T1 `approvers.deployment` in tiers.yaml (same signers, now in data).
+
 ## 2.4.1 (14 November 2026)
 
 A patch. It fixes one line that 2.4.0 added.

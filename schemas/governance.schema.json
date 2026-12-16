@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Governance gate input (governance.yaml)",
+  "description": "The file a system's repository keeps for the governance gate. Field reference: reference-implementations/README.md. Dates may be YAML dates or YYYY-MM-DD strings; tools/check.py reads them as strings.",
+  "type": "object",
+  "required": ["system", "eval_report", "evidence"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": 1},
+    "system": {
+      "type": "object",
+      "required": ["id", "tier", "types"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "name": {"type": "string"},
+        "tier": {"enum": ["T1", "T2", "T3", "T4"]},
+        "types": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/systemType"}},
+        "dpia_legally_required": {"type": "boolean"}
+      }
+    },
+    "framework": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {"type": ["string", "null"]},
+        "ref": {"type": ["string", "null"]}
+      }
+    },
+    "eval_report": {"type": "string", "minLength": 1},
+    "evidence": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/controlId"},
+      "additionalProperties": {
+        "oneOf": [
+          {"type": "string", "minLength": 1},
+          {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+        ]
+      }
+    },
+    "not_applicable": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["control", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "control": {"$ref": "#/$defs/controlId"},
+          "reason": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "exceptions": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["id", "control", "approver", "expiry"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^EXC-\\d{4}-\\d{3}$"},
+          "control": {"$ref": "#/$defs/controlId"},
+          "approver": {"$ref": "#/$defs/roleId"},
+          "start": {"$ref": "#/$defs/date"},
+          "expiry": {"$ref": "#/$defs/date"},
+          "reason": {"type": "string"},
+          "compensating_controls": {"type": "string"},
+          "renewal": {"type": "boolean"},
+          "metrics": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+        }
+      }
+    },
+    "approvals": {
+      "description": "Who signed each approval, as role ids from policy/roles.yaml. The gate checks deployment against approvers.deployment in policy/tiers.yaml.",
+      "type": "object",
+      "required": ["deployment"],
+      "additionalProperties": false,
+      "properties": {
+        "deployment": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/roleId"}}
+      }
+    }
+  },
+  "$defs": {
+    "controlId": {"type": "string", "pattern": "^[A-Z]{2}-\\d{3}$"},
+    "roleId": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+    "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+    "systemType": {"enum": ["ml", "genai", "rag", "agentic", "fine-tuned", "external-model", "open-source",
+                            "personal-data", "external-data-flow", "customer-facing"]}
+  }
+}
