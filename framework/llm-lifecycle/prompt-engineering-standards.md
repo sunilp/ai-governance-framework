@@ -10,7 +10,7 @@ This document defines organizational standards for prompt development, review, v
 
 ## Core Principles
 
-1. **Prompts are code.** Version-controlled, peer-reviewed, tested, deployed through CI/CD.
+1. **Prompts are code.** Version-controlled, peer-reviewed (self-reviewed at T4), tested, deployed through CI/CD.
 2. **Prompts are auditable.** Every prompt in production must be traceable to an approved version.
 3. **Prompts are tested.** Every prompt must pass an evaluation suite before deployment.
 4. **Prompts are documented.** Purpose, expected behavior, known limitations, and edge cases.
@@ -111,7 +111,7 @@ prompts/
 
 - **Major version (v1 → v2):** Behavioral change: different output characteristics, new guardrails, different model target, or facts and policy terms added to or removed from the prompt. Requires full review. It is a [material change](../governance-operations/governance-workflow.md#stage-9-ongoing-governance), so it also triggers the re-tiering check and revalidation (RV-003).
 - **Minor version (v1.0 → v1.1):** Refinement: improved phrasing, additional examples, minor guardrail adjustments. Requires peer review (self-review at T4) and a passing evaluation suite at the pull request gate. It is not a material change on its own.
-- **Who decides.** The reviewer classifies the change, not the author. At T4, where the author self-reviews, the author classifies it and records the reason in the change record, and the RV-003 sample checks it later. A change that moves any evaluation metric outside its run-to-run variation is major, whatever the author intended. When in doubt, it is major.
+- **Who decides.** At T1 to T3 the reviewer classifies the change, not the author. At T4 the author classifies it and records the reason in the change record, and RV-003 checks the classification if its sample picks the change. A change that moves any evaluation metric outside its run-to-run variation is major, whatever the author intended. When in doubt, it is major.
 - **No unversioned changes.** Every prompt change creates a new version.
 
 ### Deployment

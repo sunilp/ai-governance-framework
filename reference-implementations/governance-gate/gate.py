@@ -48,7 +48,7 @@ from pathlib import Path  # noqa: E402
 
 import yaml  # noqa: E402
 
-GATE_VERSION = "1.1.0"
+GATE_VERSION = "1.1.1"
 # governance.yaml and eval report formats this gate reads. A file without schema_version is read as 1.
 SCHEMA_VERSIONS = (1,)
 EXIT_PASS, EXIT_FAIL, EXIT_ERROR = 0, 1, 2
@@ -110,6 +110,11 @@ NON_WAIVABLE = {"RA-007": "full", "PM-006": "full", "PM-007": "full", "SR-002": 
 MAX_EXCEPTION_DAYS = 90  # governance-workflow.md "Duration"
 EXC_ID_RE = re.compile(r"^EXC-\d{4}-\d{3}$")
 CONTROL_ID_RE = re.compile(r"(?<![A-Za-z0-9-])([A-Z]{2}-\d{3})(?![0-9])")
+
+
+def is_count(value) -> bool:
+    """A non-negative integer, and not a boolean."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def supported_version(value) -> bool:
@@ -508,6 +513,10 @@ class Gate:
                     row["status"] = "invalid"
                 self.fail(cid, f"exception {eid}: " + "; ".join(problems))
                 continue
+            if start and start > self.today:
+                row["status"] = "not-yet-in-force"
+                self.warn(f"exception {eid} starts on {start.isoformat()}, after {self.today.isoformat()}, so it covers nothing yet")
+                continue
             if cid == "SR-002":
                 row["note"] = "covers open High findings only; open Critical findings cannot be excepted"
             scope = exc.get("metrics")
@@ -555,19 +564,31 @@ class Gate:
             if Path(p).is_absolute():
                 problems.append(f"{p} is absolute; use a path relative to governance.yaml")
                 continue
-            full = (self.base / p).resolve()
+            try:
+                full = (self.base / p).resolve()
+            except (OSError, ValueError) as exc:
+                problems.append(f"{p} is not a usable path: {exc}")
+                continue
             try:
                 full.relative_to(self.base)
             except ValueError:
                 self.warn(f"{cid}: evidence {p} is outside the governance.yaml directory")
-            if full.is_file():
-                size = full.stat().st_size
+            try:
+                is_file, is_dir = full.is_file(), full.is_dir()
+                if is_file:
+                    size = full.stat().st_size
+                    digest = sha256_file(full) if size else None
+                elif is_dir:
+                    digest, count = sha256_tree(full)
+            except OSError as exc:
+                problems.append(f"{p} cannot be read: {exc}")
+                continue
+            if is_file:
                 if size == 0:
                     problems.append(f"{p} is empty")
                 else:
-                    present.append({"path": p, "sha256": sha256_file(full), "bytes": size})
-            elif full.is_dir():
-                digest, count = sha256_tree(full)
+                    present.append({"path": p, "sha256": digest, "bytes": size})
+            elif is_dir:
                 if count == 0:
                     problems.append(f"{p} is an empty directory")
                 else:
@@ -733,21 +754,38 @@ class Gate:
 
     def required_signers(self) -> list[str]:
         """Role ids that must sign the deployment approval for this tier and these system types."""
-        entry = (self.fw.tiers[self.tier].get("approvers") or {}).get(SIGN_OFF_DECISION) or {}
-        if not isinstance(entry, dict):
-            raise GateError(f"policy/tiers.yaml: {self.tier} approvers.{SIGN_OFF_DECISION} must be a mapping")
-        conditional = entry.get("co_sign_when") or {}
-        if not isinstance(conditional, dict):
-            raise GateError(f"policy/tiers.yaml: {self.tier} co_sign_when must map a system type to a list of roles")
-        roles = [entry.get("accountable")] + list(entry.get("co_sign") or [])
-        for system_type, extra in conditional.items():
-            if not (isinstance(extra, list) and all(isinstance(r, str) for r in extra)):
-                raise GateError(f"policy/tiers.yaml: {self.tier} co_sign_when.{system_type} must be a list of role ids")
+        where = f"policy/tiers.yaml: {self.tier} approvers.{SIGN_OFF_DECISION}"
+        entry = (self.fw.tiers[self.tier].get("approvers") or {}).get(SIGN_OFF_DECISION)
+        if entry is None:
+            raise GateError(f"{where} is missing, so the signers cannot be checked")
+        if not isinstance(entry, dict) or not isinstance(entry.get("accountable"), str) or not entry["accountable"]:
+            raise GateError(f"{where} must be a mapping with an accountable role id")
+        unknown_keys = sorted(set(entry) - {"text", "accountable", "co_sign", "co_sign_when"})
+        if unknown_keys:
+            raise GateError(f"{where} has unknown keys {unknown_keys}")
+        role_list = lambda v: isinstance(v, list) and bool(v) and all(isinstance(r, str) and r for r in v)  # noqa: E731
+        co_sign = entry.get("co_sign")
+        if "co_sign" in entry and not role_list(co_sign):
+            raise GateError(f"{where}.co_sign must be a non-empty list of role ids")
+        conditional = entry.get("co_sign_when")
+        if "co_sign_when" in entry and not (isinstance(conditional, dict) and conditional):
+            raise GateError(f"{where}.co_sign_when must map a system type to a list of role ids")
+        roles = [entry["accountable"]] + list(co_sign or [])
+        for system_type, extra in (conditional or {}).items():
+            if system_type not in SYSTEM_TYPES:
+                raise GateError(f"{where}.co_sign_when: '{system_type}' is not a system type")
+            if not role_list(extra):
+                raise GateError(f"{where}.co_sign_when.{system_type} must be a non-empty list of role ids")
             if system_type in self.types:
                 roles += extra
+        every_role = roles + [r for extra in (conditional or {}).values() for r in extra]
+        if self.fw.role_ids:
+            unknown = sorted({r for r in every_role if r not in self.fw.role_ids})
+            if unknown:
+                raise GateError(f"{where} names {', '.join(unknown)}, which policy/roles.yaml does not define")
         out: list[str] = []
         for r in roles:
-            if r and r not in out:
+            if r not in out:
                 out.append(r)
         return out
 
@@ -757,9 +795,6 @@ class Gate:
         if SIGN_OFF_CONTROL not in self.required:
             return None
         required = self.required_signers()
-        if not required:
-            self.warn(f"policy/tiers.yaml names no {SIGN_OFF_DECISION} approver for {self.tier}; signers not checked")
-            return None
         out = {"control": SIGN_OFF_CONTROL, "required": required, "recorded": None, "missing": [], "result": "pass"}
         raw = self.gov.get("approvals", {})
         if not isinstance(raw, dict):
@@ -767,6 +802,7 @@ class Gate:
             out["result"] = "fail"
             return out
         if "approvals" in self.gov and not raw.get(SIGN_OFF_DECISION):
+            out["missing"] = list(required)
             self.fail(SIGN_OFF_CONTROL, f"approvals.{SIGN_OFF_DECISION} is empty; list the roles that signed, or leave "
                                         "approvals out before sign-off")
             out["result"] = "fail"
@@ -782,6 +818,7 @@ class Gate:
                           f"{', '.join(required)} signed {SIGN_OFF_CONTROL}")
             return out
         if not (isinstance(signed, list) and all(isinstance(r, str) for r in signed)):
+            out["missing"] = list(required)
             self.fail(SIGN_OFF_CONTROL, f"approvals.{SIGN_OFF_DECISION} must be a list of role ids")
             out["result"] = "fail"
             return out
@@ -825,19 +862,28 @@ class Gate:
         if not path:
             self.finding("EV-001", "governance.yaml names no eval_report")
         else:
-            full = (self.base / str(path)).resolve()
             out["report"] = str(path)
-            if not full.is_file():
+            try:
+                full = (self.base / str(path)).resolve()
+                found = full.is_file()
+            except (OSError, ValueError) as exc:
+                found = None
+                self.finding("EV-001", f"eval report {path} cannot be read: {exc}")
+            if found is False:
                 self.finding("EV-001", f"eval report {path} not found")
-            else:
+            elif found:
                 try:
                     out["report_sha256"] = sha256_file(full)
-                    report = json.loads(full.read_text(encoding="utf-8"))
-                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    parsed = json.loads(full.read_text(encoding="utf-8"))
+                except OSError as exc:
+                    self.finding("EV-001", f"eval report {path} cannot be read: {exc}")
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                     self.finding("EV-001", f"eval report {path} is not valid JSON: {exc}")
-                if report is not None and not isinstance(report, dict):
-                    self.finding("EV-001", f"eval report {path} must be a JSON object")
-                    report = None
+                else:
+                    if isinstance(parsed, dict):
+                        report = parsed
+                    else:
+                        self.finding("EV-001", f"eval report {path} must be a JSON object")
         if report is None:
             if "SR-002" in self.required:
                 self.finding("SR-002", "no readable eval report, so zero open Critical findings cannot be shown", waivable=False)
@@ -862,7 +908,7 @@ class Gate:
         effective_thresholds: dict[str, float] = {}
         recorded = set()
         for i, r in enumerate(rows):
-            if not isinstance(r, dict) or not r.get("id"):
+            if not isinstance(r, dict) or not isinstance(r.get("id"), str) or not r["id"]:
                 self.finding("EV-001", f"eval report metrics[{i}] needs an id")
                 continue
             recorded.add(r["id"])
@@ -1064,14 +1110,21 @@ class Gate:
                 entry["result"] = "fail"
                 self.finding("EV-001", f"segment '{name}' (n {n}) has no results to check")
                 continue
+            recognised = 0
             for mid, value in seg["results"].items():
                 fw = self.fw.metrics.get(mid)
                 thr = effective_thresholds.get(mid)
-                if fw is None or thr is None or not is_number(value):
+                if thr is None or not is_number(value):
                     continue
+                recognised += 1   # a metric this report sets a threshold for
+                if fw is None:
+                    continue      # use-case metrics are reported per segment, not gated, as before
                 if not passes(value, thr, fw.get("direction", "min")):
                     entry["result"] = "fail"
                     self.finding(self.metric_control(fw), f"segment '{name}' (n {n}) {mid} {fmt(value)} misses the threshold {fmt(thr)}", metric=mid)
+            if recognised == 0:
+                entry["result"] = "fail"
+                self.finding("EV-001", f"segment '{name}' (n {n}) has no numeric result for any metric in this report")
         return results
 
     def check_human_evaluation(self, report: dict, rows: list) -> None:
@@ -1120,7 +1173,7 @@ class Gate:
         if "SR-002" not in self.required:
             return None
         sf = report.get("security_findings")
-        if not isinstance(sf, dict) or not isinstance(sf.get("critical_open"), int):
+        if not isinstance(sf, dict) or not is_count(sf.get("critical_open")):
             self.finding("SR-002", "eval report has no security_findings.critical_open, so zero open Critical findings cannot be shown", waivable=False)
             return None
         out = {"critical_open": sf["critical_open"], "high_open": sf.get("high_open"), "result": "pass"}
@@ -1128,9 +1181,9 @@ class Gate:
             out["result"] = "fail"
             self.finding("SR-002", f"{sf['critical_open']} open Critical finding(s); this cannot be excepted", waivable=False)
         high = sf.get("high_open")
-        if not isinstance(high, int):
+        if not is_count(high):
             out["result"] = "fail"
-            self.finding("SR-002", "security_findings.high_open is missing")
+            self.finding("SR-002", "security_findings.high_open is missing or not a count", waivable=False)
         elif high > 0:
             out["result"] = self.finding("SR-002", f"{high} open High finding(s) with no remediation", metric="high")
         return out
@@ -1152,6 +1205,15 @@ WHAT_PASS_MEANS = ("PASS means every required check passed or is covered by a va
 SIGN_OFF_LABEL = {"pass": "all recorded", "pending": "to sign after this run", "not-recorded": "not recorded, not checked",
                   "fail": "**missing a signer**", "excepted": "missing a signer, covered by an exception",
                   "not-gated": "missing a signer (not gated)"}
+
+def signers_cell(so: dict) -> str:
+    """The deployment signers for the summary table: who is required, and only who is outstanding."""
+    required, missing, result = so["required"], so.get("missing") or [], so["result"]
+    label = SIGN_OFF_LABEL.get(result, result)
+    if missing and missing != required and result != "not-recorded":
+        label = f"{label}; outstanding: {', '.join(missing)}"
+    return f"{', '.join(required)}: {label}"
+
 
 STATUS_LABEL = {"evidenced": "Evidenced", "excepted": "Excepted", "not-applicable": "Not applicable (claimed)",
                 "missing": "**Missing**", "pending-sign-off": "Pending sign-off", "recommended": "Recommended (no evidence)",
@@ -1181,8 +1243,7 @@ def render_markdown(res: dict) -> str:
               f"| Covered by an exception | {count('excepted')} |",
               f"| Pending sign-off | {count('pending-sign-off')} |",
               f"| Missing | {count('missing')} |",
-              *([f"| Deployment signers (DA-002) | {', '.join(res['sign_off']['required'])}: "
-                 f"{SIGN_OFF_LABEL.get(res['sign_off']['result'], res['sign_off']['result'])} |"] if res.get("sign_off") else []),
+              *([f"| Deployment signers (DA-002) | {signers_cell(res['sign_off'])} |"] if res.get("sign_off") else []),
               f"| Metrics checked | {len(metrics)} ({failing_metrics} failing) |",
               f"| Failures | {len(res['failures'])} |",
               f"| Warnings | {len(res['warnings'])} |", ""]
@@ -1272,17 +1333,26 @@ def main(argv=None) -> int:
                     args.framework_ref, args.phase, today)
         result = gate.run()
         summary = render_markdown(result)
-    except (GateError, OSError) as exc:
+    except (GateError, OSError, ValueError) as exc:
         result = error_result(str(exc), args.phase, today)
         summary = f"## AI governance gate: FAIL\n\nThe gate could not run: {exc}\n"
 
-    Path(args.output).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    if args.summary:
-        Path(args.summary).write_text(summary, encoding="utf-8")
-    step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if step_summary:
-        with open(step_summary, "a", encoding="utf-8") as fh:
-            fh.write(summary + "\n")
+    # Summaries first, the result file last, so a failed write never leaves a passing result behind.
+    try:
+        if args.summary:
+            Path(args.summary).write_text(summary, encoding="utf-8")
+        step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if step_summary:
+            with open(step_summary, "a", encoding="utf-8") as fh:
+                fh.write(summary + "\n")
+    except OSError as exc:
+        result = error_result(f"could not write the summary: {exc}", args.phase, today)
+        summary = f"## AI governance gate: FAIL\n\nThe gate could not write its summary: {exc}\n"
+    try:
+        Path(args.output).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"governance gate: ERROR, could not write the result: {exc}", file=sys.stderr)
+        return EXIT_ERROR
     if not args.quiet:
         print(summary)
     if result.get("error"):

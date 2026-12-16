@@ -10,6 +10,7 @@
   ],
   "properties": {
     "schema_version": {
+      "type": "integer",
       "const": 1
     },
     "system_id": {
@@ -115,7 +116,12 @@
               "lower_bound"
             ]
           }
-        ]
+        ],
+        "dependentRequired": {
+          "failures": [
+            "n"
+          ]
+        }
       }
     },
     "segments": {

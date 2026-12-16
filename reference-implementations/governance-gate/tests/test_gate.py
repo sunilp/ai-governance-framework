@@ -61,9 +61,14 @@ TIERS_YAML = {"tiers": {
                          "deployment": {"text": "test", "accountable": "ai-risk-committee", "co_sign": ["ciso"],
                                         "co_sign_when": {"personal-data": ["dpo"]}}},
            "red_team": {"min_cases": 200, "depth": "200+, including manual testing"}},
-    "T2": {"approvers": approvers("ai-risk"), "red_team": {"min_cases": 100, "depth": "100+"}},
-    "T3": {"approvers": approvers("head-of-ai"), "red_team": {"min_cases": 50, "depth": "50"}},
-    "T4": {"approvers": approvers("team-lead"), "red_team": {"min_cases": 20, "depth": "20"}},
+    "T2": {"approvers": {**approvers("ai-risk"),
+                         "deployment": {"text": "test", "accountable": "head-of-ai", "co_sign": ["business-unit-head"]}},
+           "red_team": {"min_cases": 100, "depth": "100+"}},
+    "T3": {"approvers": {**approvers("head-of-ai"),
+                         "deployment": {"text": "test", "accountable": "team-lead", "co_sign": ["business-owner"]}},
+           "red_team": {"min_cases": 50, "depth": "50"}},
+    "T4": {"approvers": {**approvers("team-lead"), "deployment": {"text": "test", "accountable": "team-lead"}},
+           "red_team": {"min_cases": 20, "depth": "20"}},
 }}
 
 THRESHOLDS_YAML = {
@@ -397,6 +402,40 @@ class GateTestCase(unittest.TestCase):
             self.assertEqual(code, 1, value)
             self.assertEqual(result["evidence"]["status"], "incomplete")
 
+    def test_no_dpo_at_t2_even_with_personal_data(self):
+        self.with_sign_off(["genai", "personal-data"])
+        self.gov["system"]["tier"] = "T2"
+        self.report["tier"] = "T2"
+        self.gov["approvals"] = {"deployment": ["head-of-ai", "business-unit-head"]}
+        code, result = self.run_gate()
+        self.assertEqual(result["sign_off"]["required"], ["head-of-ai", "business-unit-head"])
+        self.assertEqual(result["sign_off"]["result"], "pass")
+
+    def test_partial_sign_off_lists_only_outstanding_roles(self):
+        self.with_sign_off(["genai", "customer-facing", "personal-data"])
+        self.gov["approvals"] = {"deployment": ["ai-risk-committee", "ciso"]}
+        summary = self.root / "summary.md"
+        code, result = self.run_gate("--phase", "pre-approval", "--summary", str(summary))
+        self.assertEqual(code, 0, self.messages(result))
+        self.assertEqual(result["sign_off"]["missing"], ["dpo"])
+        self.assertIn("outstanding: dpo", summary.read_text(encoding="utf-8"))
+
+    def test_malformed_deployment_policy_cannot_run(self):
+        self.with_sign_off(["genai", "customer-facing", "personal-data"])
+        tiers = yaml.safe_load((self.root / "framework-copy" / "policy" / "tiers.yaml").read_text(encoding="utf-8"))
+        for bad in ({"text": "x", "accountable": "ai-risk-committee", "co_sign_when": {"personal-data": []}},
+                    {"text": "x", "accountable": "ai-risk-committee", "co_sign_when": {"personal_data": ["dpo"]}},
+                    {"text": "x", "accountable": "ai-risk-committee", "co_sign": [7]},
+                    {"text": "x", "accountable": "ai-risk-committee", "co_sign_whenn": {"personal-data": ["dpo"]}},
+                    None):
+            tiers["tiers"]["T1"]["approvers"]["deployment"] = bad
+            if bad is None:
+                del tiers["tiers"]["T1"]["approvers"]["deployment"]
+            (self.root / "framework-copy" / "policy" / "tiers.yaml").write_text(yaml.safe_dump(tiers), encoding="utf-8")
+            code, result = self.run_gate_raw("--today", TODAY)
+            self.assertEqual(code, gate.EXIT_ERROR, bad)
+            self.assertTrue(result["error"])
+
     def test_unrecorded_signers_warn_without_failing(self):
         self.with_sign_off(["genai", "customer-facing", "personal-data"])
         code, result = self.run_gate()
@@ -485,6 +524,48 @@ class GateTestCase(unittest.TestCase):
         code, result = self.run_gate()
         self.assertEqual(code, 1)
         self.assertIn("has no results to check", self.messages(result))
+
+    def test_exception_that_starts_after_today_covers_nothing(self):
+        (self.sys_dir / "evidence" / "RA-001.md").unlink()
+        self.gov["exceptions"] = [{"id": "EXC-2026-006", "control": "RA-001", "approver": "ai-risk-committee",
+                                   "start": "2026-11-20", "expiry": "2026-12-15"}]
+        code, result = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("RA-001 evidence missing", self.messages(result))
+        self.assertTrue(any("covers nothing yet" in w for w in result["warnings"]))
+        self.gov["exceptions"][0]["approver"] = "team-lead"   # a future exception is still validated
+        code, result = self.run_gate()
+        self.assertIn("approved by 'team-lead'", self.messages(result))
+
+    def test_finding_counts_must_be_counts(self):
+        for sf in ({"critical_open": -1, "high_open": 0}, {"critical_open": 0, "high_open": True}):
+            self.report["security_findings"] = sf
+            code, result = self.run_gate()
+            self.assertEqual(code, 1, sf)
+
+    def test_gated_segment_with_no_gated_metric_fails(self):
+        self.report["segments"] = [{"segment": "channel: app", "n": 300, "results": {"not_a_metric": 0.5}}]
+        code, result = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("no numeric result for any metric in this report", self.messages(result))
+
+    def test_segment_with_only_a_use_case_metric_still_passes(self):
+        self.report["metrics"].append({"id": "auc", "value": 0.92, "threshold": 0.85})
+        self.report["segments"] = [{"segment": "region: north", "n": 300, "results": {"auc": 0.91}}]
+        code, result = self.run_gate()
+        self.assertEqual(code, 0, self.messages(result))
+
+    def test_null_report_and_bad_metric_id_fail_without_crashing(self):
+        self.report = None
+        code, result = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("must be a JSON object", self.messages(result))
+        self.tmp.cleanup()
+        self.setUp()
+        self.report["metrics"].append({"id": ["hallucination_rate"], "n": 500, "failures": 0})
+        code, result = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("needs an id", self.messages(result))
 
     def test_unknown_eval_report_version_fails(self):
         self.report["schema_version"] = 2

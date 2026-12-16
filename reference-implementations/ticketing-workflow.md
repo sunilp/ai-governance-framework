@@ -50,7 +50,7 @@ Each transition is blocked unless its condition holds. In Jira this is a workflo
 |---|---|
 | Risk assessment to Design review | Evidence for RA-001, RA-002, RA-004, RA-006, RA-007 and every other applicable Stage 2 control. RA-004 approved by `approvers.risk_assessment` for the tier in [tiers.yaml](../policy/tiers.yaml). RA-007 cannot be marked not applicable or excepted |
 | Design review to Build | Evidence for the applicable Stage 3 controls; architecture approver per tier; vendor contract check (AR-007) before production data reaches the vendor |
-| Build to Evaluation | Evidence for the applicable Stage 4 controls; DE-003 signed by the reviewer set for the tier (`approvers.prompt_review`) |
+| Build to Evaluation | Evidence for the applicable Stage 4 controls; DE-003 signed by the reviewer set for the tier (`approvers.prompt_review`) for a new prompt or a major version; a minor version takes one peer, or self-review at T4 |
 | Evaluation to Security review | Evaluation reports for the applicable Stage 5 controls; the gate run in `pre-approval` phase shows no evaluation failures, or each failure has a linked valid exception |
 | Security review to Deployment approval | Red-team report (SR-001); no linked Critical finding open (no exception allowed); each open High finding has a linked valid exception |
 | Deployment approval to Live | Evidence for DA-001, DA-003, DA-004 (T1/T2) and the pre-go-live PM and IR controls; `gate-result.json` with result `pass` attached; one approval task completed per signer in `approvers.deployment` (DA-002); the requester is not an approver |
