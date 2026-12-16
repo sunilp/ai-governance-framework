@@ -11,7 +11,7 @@ Several framework tables are generated from YAML. The YAML files are the source 
 | [policy/tiers.yaml](../policy/tiers.yaml) | Per tier: review cadence, metrics review, revalidation, approvers, retention, production evaluation rates and red-team depth. | Approvals by Tier, [Cadence by Tier](../framework/operating-model/review-cadence.md), [interaction log retention](../framework/compliance/prompt-audit-trail.md) |
 | [policy/thresholds.yaml](../policy/thresholds.yaml) | Metric thresholds per tier with their definitions, and evaluation suite sizes. | Evaluation Types, Threshold Definitions by Tier and Metric Definitions in [evaluation-governance.md](../framework/llm-lifecycle/evaluation-governance.md) |
 | [policy/severity.yaml](../policy/severity.yaml) | Incident severities S1 to S4 and alert priorities P1 to P4. | Severity, follow-up and alert mapping tables in [escalation-paths.md](../framework/operating-model/escalation-paths.md) |
-| [schemas/](../schemas/) | JSON Schema (draft 2020-12) for each file above and for the two model card templates. | |
+| [schemas/](../schemas/) | JSON Schema (draft 2020-12) for each file above, the two model card templates, and the governance gate's inputs (`governance.yaml` and the eval report). | |
 
 ## Changing a control or a threshold
 
@@ -28,7 +28,7 @@ Setup: Python 3.10 or later, then `pip install -r tools/requirements.txt`.
 
 [.github/workflows/validate.yml](../.github/workflows/validate.yml) runs `python tools/check.py` on every push and pull request. The run fails when:
 
-- a control file, policy file or example model card does not match its schema;
+- a control file, policy file or example model card does not match its schema, or an example `governance.yaml`, the eval report it names, or the gate's template does not match its schema;
 - a control ID cited in `framework/`, `templates/`, `examples/`, `controls/`, `policy/` or a top-level Markdown file is not defined in `controls/` (a token preceded by a letter, digit or hyphen, such as `AR-2026-RA-001`, is a document ID and is ignored);
 - a control owner or tier approver is not a role in `policy/roles.yaml`, or a source path does not exist;
 - red-team depth differs between `tiers.yaml` and `thresholds.yaml`, or the RV-001 frequency no longer matches the review cadence in `tiers.yaml`;

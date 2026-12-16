@@ -69,7 +69,7 @@ def rel(path: Path) -> str:
 def load(path: Path, rep: Report):
     try:
         return yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError) as exc:
         rep.error("yaml", f"{rel(path)}: invalid YAML: {exc}")
     except OSError as exc:
         rep.error("yaml", f"{rel(path)}: {exc}")
@@ -139,6 +139,31 @@ def check_schemas(data: dict, cards: dict, rep: Report) -> None:
     for path_str, card in cards.items():
         schema = "llm-model-card.schema.json" if is_genai_card(card) else "model-card.schema.json"
         validate(card, schema, f"{path_str} (against {schema})")
+
+    # Governance gate inputs: each example's governance.yaml and the eval report it names, and the
+    # template. YAML dates become strings first, as the gate reads them.
+    for path in governance_files():
+        doc = load(path, rep)
+        if not isinstance(doc, dict):
+            rep.error("schema", f"{rel(path)}: must be a mapping")
+            continue
+        validate(json.loads(json.dumps(doc, default=str)), "governance.schema.json", rel(path))
+        report = path.parent / str(doc.get("eval_report") or "")
+        if "examples" in path.parts and doc.get("eval_report"):
+            if not report.is_file():
+                rep.error("schema", f"{rel(path)}: eval_report {doc['eval_report']} not found")
+                continue
+            try:
+                validate(json.loads(report.read_text(encoding="utf-8")), "eval-report.schema.json", rel(report))
+            except json.JSONDecodeError as exc:
+                rep.error("schema", f"{rel(report)}: not valid JSON: {exc}")
+
+
+def governance_files() -> list[Path]:
+    """The governance gate inputs the framework ships: the examples' and the template."""
+    files = sorted((ROOT / "examples").rglob("governance.yaml"))
+    template = ROOT / "reference-implementations" / "governance-gate" / "governance.template.yaml"
+    return files + ([template] if template.is_file() else [])
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +244,9 @@ def check_references(data: dict, rep: Report) -> set[str]:
             if d not in decisions:
                 rep.error(area, f"policy/tiers.yaml: {t} approver '{d}' is not listed in approval_decisions")
             entry = entry or {}
-            for role in [entry.get("accountable")] + list(entry.get("co_sign") or []):
+            when = entry.get("co_sign_when") or {}
+            conditional = [r for extra in when.values() if isinstance(extra, list) for r in extra if isinstance(r, str)] if isinstance(when, dict) else []
+            for role in [entry.get("accountable")] + list(entry.get("co_sign") or []) + conditional:
                 if role is not None and role not in role_ids:
                     rep.error(area, f"policy/tiers.yaml: {t} {d} role '{role}' is not a role id in policy/roles.yaml")
 

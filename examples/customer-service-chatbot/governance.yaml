@@ -5,9 +5,11 @@
 # Run from the repository root:
 #   python reference-implementations/governance-gate/gate.py examples/customer-service-chatbot/governance.yaml
 #
-# The files under evidence/ are placeholders that point to the case file, risk assessment and
-# model card. Placeholders marked "Gap in this example" stand in for records the example does
-# not yet show. The gate checks that evidence is registered and present, not that it is adequate.
+# The 44 Markdown files under evidence/ are placeholders, not records: each points to the case
+# file, risk assessment or model card. Nine are marked "Gap in this example" because the example
+# does not show that record at all. eval-report.json holds the model card's v1.2.0 numbers.
+# The gate checks that evidence is present, not that it is adequate, so it passes this pack;
+# a reviewer would send the nine back and hold the release.
 
 schema_version: 1
 
@@ -81,3 +83,9 @@ not_applicable:
 
 # No exceptions were needed for v1.2.0 (case file Section 6: no conditional passes or waivers).
 exceptions: []
+
+# Who signed the deployment approval (DA-002), as role ids from policy/roles.yaml. The gate checks
+# them against approvers.deployment in policy/tiers.yaml: at T1 the AI Risk Committee and the CISO,
+# and the DPO because the system processes personal data. Case file Section 12.
+approvals:
+  deployment: [ai-risk-committee, ciso, dpo]

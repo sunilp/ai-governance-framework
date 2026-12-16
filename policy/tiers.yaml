@@ -8,6 +8,8 @@
 #
 # Approver entries: text is the rendered table cell. accountable and co_sign are role ids
 # from policy/roles.yaml (where more than one role signs, the first named is Accountable).
+# co_sign_when adds co-signers for a system type, such as the DPO for personal-data systems;
+# the governance gate reads it to check who signed the deployment approval (DA-002).
 # months: the interval as a number, null when there is no scheduled interval.
 # After editing, run: python tools/build.py && python tools/check.py
 
@@ -41,7 +43,7 @@ tiers:
       validation: {text: MRM (full scope), accountable: mrm}
       prompt_review: {text: Peer review + prompt engineering lead + security review + AI Risk sign-off}
       model_selection: {text: "AI Risk Committee; CISO co-signs", accountable: ai-risk-committee, co_sign: [ciso]}
-      deployment: {text: "AI Risk Committee; CISO co-signs, and the DPO if personal data is processed", accountable: ai-risk-committee, co_sign: [ciso, dpo]}
+      deployment: {text: "AI Risk Committee; CISO co-signs, and the DPO if personal data is processed", accountable: ai-risk-committee, co_sign: [ciso], co_sign_when: {personal-data: [dpo]}}
       exception: {text: AI Risk Committee, accountable: ai-risk-committee}
     interaction_log_retention_years: 7          # prompt-audit-trail.md
     governance_record_retention:                # audit-trail-requirements.md

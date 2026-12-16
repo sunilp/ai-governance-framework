@@ -51,7 +51,15 @@
       "properties": {
         "text": {"$ref": "#/$defs/text"},
         "accountable": {"$ref": "#/$defs/roleId"},
-        "co_sign": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/roleId"}}
+        "co_sign": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/roleId"}},
+        "co_sign_when": {
+          "description": "Extra co-signers when the system declares a type, keyed by the systems values in controls.schema.json",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"enum": ["ml", "genai", "rag", "agentic", "fine-tuned", "external-model", "open-source",
+                                     "personal-data", "external-data-flow", "customer-facing"]},
+          "additionalProperties": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/roleId"}}
+        }
       }
     },
     "tier": {

@@ -51,3 +51,9 @@ exceptions:
     compensating_controls: Human review of every response until the upgrade
     # metrics: [guardrail_false_positive_rate]   # optional: limit an EV exception to these metrics
     # renewal: false
+
+# Who signed the deployment approval (DA-002), as role ids from policy/roles.yaml. Fill it in from
+# the approval record after sign-off; the gate checks it against approvers.deployment in
+# policy/tiers.yaml for the tier and types. Leave it out before sign-off (phase: pre-approval).
+# approvals:
+#   deployment: [head-of-ai, business-unit-head]    # T2

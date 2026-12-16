@@ -57,7 +57,10 @@ def approvers(role):
 
 
 TIERS_YAML = {"tiers": {
-    "T1": {"approvers": approvers("ai-risk-committee"), "red_team": {"min_cases": 200, "depth": "200+, including manual testing"}},
+    "T1": {"approvers": {**approvers("ai-risk-committee"),
+                         "deployment": {"text": "test", "accountable": "ai-risk-committee", "co_sign": ["ciso"],
+                                        "co_sign_when": {"personal-data": ["dpo"]}}},
+           "red_team": {"min_cases": 200, "depth": "200+, including manual testing"}},
     "T2": {"approvers": approvers("ai-risk"), "red_team": {"min_cases": 100, "depth": "100+"}},
     "T3": {"approvers": approvers("head-of-ai"), "red_team": {"min_cases": 50, "depth": "50"}},
     "T4": {"approvers": approvers("team-lead"), "red_team": {"min_cases": 20, "depth": "20"}},
@@ -351,6 +354,151 @@ class GateTestCase(unittest.TestCase):
         finally:
             del CONTROLS[7]
 
+    # -- deployment signers (DA-002) -------------------------------------------
+
+    def with_sign_off(self, types):
+        """Rebuild the fixture with DA-002 in the framework and its evidence on file."""
+        CONTROLS[7] = [control("DA-002", 7, ALL, ["all"])]
+        self.addCleanup(CONTROLS.pop, 7, None)
+        self.tmp.cleanup()
+        self.setUp()
+        (self.sys_dir / "evidence" / "DA-002.md").write_text("DA-002 record\n", encoding="utf-8")
+        self.gov["evidence"]["DA-002"] = "evidence/DA-002.md"
+        self.gov["system"]["types"] = types
+
+    def test_dpo_is_a_pending_signer_before_approval_for_personal_data(self):
+        self.with_sign_off(["genai", "customer-facing", "personal-data"])
+        code, result = self.run_gate("--phase", "pre-approval")
+        self.assertEqual(code, 0, self.messages(result))
+        self.assertEqual(result["sign_off"]["required"], ["ai-risk-committee", "ciso", "dpo"])
+        self.assertEqual(result["sign_off"]["result"], "pending")
+        self.assertEqual(result["evidence"]["status"], "pending-sign-off")
+
+    def test_missing_dpo_signature_fails_for_personal_data(self):
+        self.with_sign_off(["genai", "customer-facing", "personal-data"])
+        self.gov["approvals"] = {"deployment": ["ai-risk-committee", "ciso"]}
+        code, result = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("does not record dpo", self.messages(result))
+        self.assertEqual(result["evidence"]["signers_outstanding"], ["dpo"])
+
+    def test_no_dpo_needed_without_personal_data(self):
+        self.with_sign_off(["genai", "customer-facing"])
+        self.gov["approvals"] = {"deployment": ["ai-risk-committee", "ciso"]}
+        code, result = self.run_gate()
+        self.assertEqual(code, 0, self.messages(result))
+        self.assertEqual(result["sign_off"]["result"], "pass")
+
+    def test_empty_approvals_fail_instead_of_skipping_the_check(self):
+        self.with_sign_off(["genai", "customer-facing", "personal-data"])
+        for value in (None, {}, {"deployment": None}, {"deployment": []}):
+            self.gov["approvals"] = value
+            code, result = self.run_gate()
+            self.assertEqual(code, 1, value)
+            self.assertEqual(result["evidence"]["status"], "incomplete")
+
+    def test_unrecorded_signers_warn_without_failing(self):
+        self.with_sign_off(["genai", "customer-facing", "personal-data"])
+        code, result = self.run_gate()
+        self.assertEqual(code, 0, self.messages(result))
+        self.assertEqual(result["sign_off"]["result"], "not-recorded")
+        self.assertTrue(any("did not check" in w for w in result["warnings"]))
+
+    # -- fixtures from the improvement review ----------------------------------
+
+    def test_changed_prompt_changes_the_evidence_digest(self):
+        _, before = self.run_gate()
+        (self.sys_dir / "evidence" / "EV-001.md").write_text("EV-001 record, prompt v2.0.1\n", encoding="utf-8")
+        code, after = self.run_gate()
+        self.assertEqual(code, 0, self.messages(after))
+        self.assertNotEqual(before["evidence_pack_sha256"], after["evidence_pack_sha256"])
+
+    def test_zero_cap_metric_fails_on_one_unsafe_action(self):
+        unsafe = {"id": "unsafe_action_rate", "kind": "proportion", "direction": "max", "threshold": 0,
+                  "gate": "bound", "n": 300, "failures": 0}
+        self.report["metrics"].append(unsafe)
+        code, result = self.run_gate()
+        self.assertEqual(code, 0, self.messages(result))
+        unsafe["failures"] = 1
+        code, result = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("any failure fails", self.messages(result))
+
+    def test_segment_is_gated_from_100_cases(self):
+        self.report["segments"] = [{"segment": "language: German", "n": 99, "results": {"hallucination_rate": 0.05}}]
+        code, result = self.run_gate()
+        self.assertEqual(code, 0, self.messages(result))
+        self.assertEqual(result["evaluation"]["segments"][0]["result"], "reported")
+        self.report["segments"][0]["n"] = 100
+        code, result = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("segment 'language: German' (n 100)", self.messages(result))
+
+    def test_exception_valid_on_its_expiry_day_and_expired_the_day_after(self):
+        (self.sys_dir / "evidence" / "RA-001.md").unlink()
+        self.gov["exceptions"] = [{"id": "EXC-2026-005", "control": "RA-001", "approver": "ai-risk-committee",
+                                   "start": "2026-10-01", "expiry": TODAY}]
+        code, result = self.run_gate()
+        self.assertEqual(code, 0, self.messages(result))
+        self.assertEqual(result["evidence"]["status"], "complete-with-exceptions")
+        self.gov["exceptions"][0]["expiry"] = "2026-11-06"
+        code, result = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("expired on 2026-11-06", self.messages(result))
+
+    def test_unknown_schema_version_cannot_run(self):
+        self.gov["schema_version"] = 2
+        gov_path = self.sys_dir / "governance.yaml"
+        gov_path.write_text(yaml.safe_dump(self.gov, sort_keys=False), encoding="utf-8")
+        out = self.root / "gate-result.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = gate.main([str(gov_path), "--output", str(out), "--today", TODAY, "--quiet"])
+        result = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(code, gate.EXIT_ERROR)
+        self.assertTrue(result["error"])
+        self.assertEqual(result["result"], "fail")
+        self.assertIn("schema_version 2", self.messages(result))
+
+    def run_gate_raw(self, *extra):
+        gov_path = self.sys_dir / "governance.yaml"
+        (self.sys_dir / "evidence" / "eval-report.json").write_text(json.dumps(self.report), encoding="utf-8")
+        gov_path.write_text(yaml.safe_dump(self.gov, sort_keys=False), encoding="utf-8")
+        out = self.root / "gate-result.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = gate.main([str(gov_path), "--output", str(out), "--quiet", *extra])
+        return code, json.loads(out.read_text(encoding="utf-8"))
+
+    def test_boolean_or_null_schema_version_cannot_run(self):
+        for value in (True, None, "1"):
+            self.gov["schema_version"] = value
+            code, result = self.run_gate_raw("--today", TODAY)
+            self.assertEqual(code, gate.EXIT_ERROR, value)
+            self.assertTrue(result["error"])
+
+    def test_bad_today_writes_an_error_result(self):
+        code, result = self.run_gate_raw("--today", "16 December")
+        self.assertEqual(code, gate.EXIT_ERROR)
+        self.assertIn("not a YYYY-MM-DD date", self.messages(result))
+
+    def test_gated_segment_without_results_fails(self):
+        self.report["segments"] = [{"segment": "channel: app", "n": 300, "result": {"hallucination_rate": 0.0}}]
+        code, result = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("has no results to check", self.messages(result))
+
+    def test_unknown_eval_report_version_fails(self):
+        self.report["schema_version"] = 2
+        code, result = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("eval report schema_version 2", self.messages(result))
+
+    def test_summary_says_what_pass_means(self):
+        summary = self.root / "summary.md"
+        self.run_gate("--summary", str(summary))
+        text = summary.read_text(encoding="utf-8")
+        self.assertIn("Evidence: complete", text)
+        self.assertIn("does not judge whether a record is adequate", text)
+
     def test_report_for_another_system_fails(self):
         self.report["system_id"] = "other-system"
         code, result = self.run_gate()
@@ -387,6 +535,10 @@ class ChatbotExampleTest(unittest.TestCase):
             result = json.loads(out.read_text(encoding="utf-8"))
         self.assertEqual(code, 0, " | ".join(f["message"] for f in result["failures"]))
         self.assertEqual(result["system"]["tier"], "T1")
+        self.assertEqual(result["sign_off"]["required"], ["ai-risk-committee", "ciso", "dpo"])
+        self.assertEqual(result["sign_off"]["result"], "pass")
+        self.assertEqual((result["evidence"]["required"], result["evidence"]["evidenced"],
+                          result["evidence"]["not_applicable"]), (47, 44, 3))
 
 
 if __name__ == "__main__":

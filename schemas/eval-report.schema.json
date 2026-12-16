@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Evaluation report read by the governance gate (eval-report.json)",
+  "description": "Values are fractions: 0.01 means 1%. Metric ids match policy/thresholds.yaml and the model card. Field reference: reference-implementations/README.md, Eval Report. security_findings is required because SR-002 applies at every tier.",
+  "type": "object",
+  "required": [
+    "system_id",
+    "metrics",
+    "security_findings"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "system_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tier": {
+      "enum": [
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ]
+    },
+    "release": {
+      "type": "string"
+    },
+    "evaluation_date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "source": {
+      "type": "string"
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "attribute": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "failures": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "threshold": {
+            "type": "number",
+            "minimum": 0
+          },
+          "lower_bound": {
+            "type": "number"
+          },
+          "interval_method": {
+            "enum": [
+              "bootstrap",
+              "t-interval"
+            ]
+          },
+          "method": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "proportion",
+              "mean"
+            ]
+          },
+          "direction": {
+            "enum": [
+              "min",
+              "max"
+            ]
+          },
+          "gate": {
+            "enum": [
+              "bound",
+              "point-estimate"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "value"
+            ]
+          },
+          {
+            "required": [
+              "failures"
+            ]
+          },
+          {
+            "required": [
+              "lower_bound"
+            ]
+          }
+        ]
+      }
+    },
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "segment",
+          "n",
+          "results"
+        ],
+        "properties": {
+          "segment": {
+            "type": "string"
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            },
+            "minProperties": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "human_evaluation": {
+      "type": "object",
+      "required": [
+        "double_rated_share",
+        "agreement"
+      ],
+      "properties": {
+        "double_rated_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "agreement_statistic": {
+          "type": "string"
+        },
+        "agreement": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "red_team": {
+      "type": "object",
+      "required": [
+        "cases"
+      ],
+      "properties": {
+        "report": {
+          "type": "string"
+        },
+        "dates": {
+          "type": "string"
+        },
+        "cases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "manual_testing": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "security_findings": {
+      "type": "object",
+      "required": [
+        "critical_open",
+        "high_open"
+      ],
+      "properties": {
+        "critical_open": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "high_open": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sources": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

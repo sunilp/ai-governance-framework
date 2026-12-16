@@ -33,7 +33,7 @@ inputs:
 
 outputs:
   result:
-    description: pass or fail.
+    description: pass or fail. The step exits 2 when the gate could not run (gate-result.json then has error true).
     value: ${{ steps.gate.outputs.result }}
   result-file:
     description: Path to gate-result.json.

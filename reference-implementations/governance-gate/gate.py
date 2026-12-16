@@ -11,10 +11,17 @@ controls/*.yaml, and fails the run when:
     statistical pass rule (T1/T2 on the one-sided 95% bound, T3/T4 on the point
     estimate), records a suite smaller than the tier minimum, or leaves out a metric
     the tier requires;
-  - the red-team depth is below the tier minimum, or any Critical finding is open.
+  - the red-team depth is below the tier minimum, or any Critical finding is open;
+  - governance.yaml records who signed the deployment approval (approvals.deployment) and a
+    role the tier requires is missing, the DPO included where personal data is processed.
+
+PASS means every required check passed or is covered by a valid exception. It does not mean
+the evidence is adequate or that any signature is genuine: people judge that.
 
 Writes gate-result.json and a Markdown summary (to $GITHUB_STEP_SUMMARY when set).
-Exit code 0 when the gate passes, 1 otherwise.
+Exit code 0 when the gate passes, 1 when it fails, 2 when it could not run: governance.yaml or
+the framework copy cannot be read, governance.yaml has a schema version this gate does not read,
+or --today is not a date. Problems with the eval report are failures of EV-001, as before.
 
 Python 3.10 or later. Needs PyYAML only. No network access.
 
@@ -41,7 +48,10 @@ from pathlib import Path  # noqa: E402
 
 import yaml  # noqa: E402
 
-GATE_VERSION = "1.0.0"
+GATE_VERSION = "1.1.0"
+# governance.yaml and eval report formats this gate reads. A file without schema_version is read as 1.
+SCHEMA_VERSIONS = (1,)
+EXIT_PASS, EXIT_FAIL, EXIT_ERROR = 0, 1, 2
 TIERS = ("T1", "T2", "T3", "T4")
 WORKFLOW_DOC = "framework/governance-operations/governance-workflow.md"
 
@@ -60,8 +70,10 @@ GATED_STAGES = range(2, 8)
 PRE_GO_LIVE_STAGE8 = {"PM-001", "PM-002", "PM-003", "PM-004", "PM-005", "PM-006", "PM-007", "IR-001", "IR-002"}
 
 # The sign-off itself. With --phase pre-approval the gate runs before approvers sign, so DA-002
-# is reported as pending instead of missing.
+# is reported as pending instead of missing. The roles that must sign are approvers.deployment in
+# policy/tiers.yaml: accountable, co_sign, and co_sign_when for the system's types.
 SIGN_OFF_CONTROL = "DA-002"
+SIGN_OFF_DECISION = "deployment"
 
 # Per-type tier limits that the Applies To text sets and the YAML cannot express.
 # PM-006 applies to T1 customer-facing systems and to all agentic systems.
@@ -98,6 +110,11 @@ NON_WAIVABLE = {"RA-007": "full", "PM-006": "full", "PM-007": "full", "SR-002": 
 MAX_EXCEPTION_DAYS = 90  # governance-workflow.md "Duration"
 EXC_ID_RE = re.compile(r"^EXC-\d{4}-\d{3}$")
 CONTROL_ID_RE = re.compile(r"(?<![A-Za-z0-9-])([A-Z]{2}-\d{3})(?![0-9])")
+
+
+def supported_version(value) -> bool:
+    """schema_version as written: an integer this gate reads. A missing value is read as 1."""
+    return isinstance(value, int) and not isinstance(value, bool) and value in SCHEMA_VERSIONS
 
 
 class GateError(Exception):
@@ -154,7 +171,7 @@ def load_yaml(path: Path):
             return yaml.safe_load(fh)
     except OSError as exc:
         raise GateError(f"cannot read {path}: {exc}") from exc
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError) as exc:
         raise GateError(f"{path} is not valid YAML: {exc}") from exc
 
 
@@ -259,6 +276,9 @@ class Framework:
         self.metrics = {m["id"]: m for m in self.thresholds.get("metrics") or [] if isinstance(m, dict) and m.get("id")}
         self.eval_types = {e["id"]: e for e in self.thresholds.get("eval_types") or [] if isinstance(e, dict) and e.get("id")}
         self.pass_rule = self.thresholds.get("pass_rule") or {}
+        roles_path = pdir / "roles.yaml"
+        roles_doc = (load_yaml(roles_path) or {}) if roles_path.is_file() else {}
+        self.role_ids = {r["id"] for r in roles_doc.get("roles") or [] if isinstance(r, dict) and r.get("id")}
         wf = root / WORKFLOW_DOC
         self.workflow_text = wf.read_text(encoding="utf-8") if wf.is_file() else None
 
@@ -316,6 +336,10 @@ class Gate:
         gov = load_yaml(self.gov_path)
         if not isinstance(gov, dict):
             raise GateError(f"{gov_path} must be a mapping")
+        version = gov.get("schema_version", 1)
+        if not supported_version(version):
+            raise GateError(f"{gov_path.name} has schema_version {version!r}; this gate ({GATE_VERSION}) reads "
+                            f"{', '.join(map(str, SCHEMA_VERSIONS))}. Use a gate from a framework release that reads it")
         self.gov = gov
 
         fw_cfg = gov.get("framework") or {}
@@ -359,7 +383,8 @@ class Gate:
         dpia_flag = system.get("dpia_legally_required")
         self.dpia_legally_required = ("personal-data" in types) if dpia_flag is None else bool(dpia_flag)
 
-        known = {"schema_version", "system", "framework", "evidence", "eval_report", "not_applicable", "exceptions"}
+        known = {"schema_version", "system", "framework", "evidence", "eval_report", "not_applicable", "exceptions",
+                 "approvals"}
         for key in sorted(set(gov) - known):
             self.warn(f"governance.yaml: unknown key '{key}' ignored")
 
@@ -653,6 +678,7 @@ class Gate:
                 self.warn(f"evidence listed for {cid}, which the gate does not check for this system (not applicable or outside the pre-deployment stages)")
 
         evaluation = self.check_evaluation()
+        sign_off = self.check_sign_off()
 
         for exc_list in self.valid_exceptions.values():
             for exc in exc_list:
@@ -675,6 +701,8 @@ class Gate:
             "governance_file": {"path": self.gov_path.name, "sha256": sha256_file(self.gov_path)},
             "framework": {"path": os.path.relpath(self.fw.root, self.base), "ref": self.fw_ref, "digest": self.fw.digest},
             "evidence_pack_sha256": pack_hash,
+            "evidence": self.evidence_summary(rows, sign_off),
+            "sign_off": sign_off,
             "controls": rows,
             "evaluation": evaluation,
             "exceptions": self.exception_rows,
@@ -682,6 +710,96 @@ class Gate:
             "failures": self.failures,
             "warnings": self.warnings,
         }
+
+    def evidence_summary(self, rows: list, sign_off: dict | None) -> dict:
+        """What the evidence amounts to, apart from the pass or fail result. The gate checks presence,
+        never adequacy, so even 'complete' means only that a record is on file for each control."""
+        gated = [r for r in rows if r["level"] == "required"]
+        counts = {k: sum(1 for r in gated if r.get("status") == k)
+                  for k in ("evidenced", "not-applicable", "excepted", "pending-sign-off", "missing")}
+        signer_result = (sign_off or {}).get("result")
+        signers_outstanding = list((sign_off or {}).get("missing") or [])
+        if counts["missing"] or signer_result == "fail":
+            status = "incomplete"
+        elif counts["pending-sign-off"] or signer_result == "pending":
+            status = "pending-sign-off"
+        elif counts["excepted"] or signer_result == "excepted":
+            status = "complete-with-exceptions"
+        else:
+            status = "complete"
+        return {"status": status, "required": len(gated), **{k.replace("-", "_"): v for k, v in counts.items()},
+                "signers": signer_result, "signers_outstanding": signers_outstanding, "judged": False,
+                "note": "Presence only. The gate does not judge whether a record is adequate or a signature genuine."}
+
+    def required_signers(self) -> list[str]:
+        """Role ids that must sign the deployment approval for this tier and these system types."""
+        entry = (self.fw.tiers[self.tier].get("approvers") or {}).get(SIGN_OFF_DECISION) or {}
+        if not isinstance(entry, dict):
+            raise GateError(f"policy/tiers.yaml: {self.tier} approvers.{SIGN_OFF_DECISION} must be a mapping")
+        conditional = entry.get("co_sign_when") or {}
+        if not isinstance(conditional, dict):
+            raise GateError(f"policy/tiers.yaml: {self.tier} co_sign_when must map a system type to a list of roles")
+        roles = [entry.get("accountable")] + list(entry.get("co_sign") or [])
+        for system_type, extra in conditional.items():
+            if not (isinstance(extra, list) and all(isinstance(r, str) for r in extra)):
+                raise GateError(f"policy/tiers.yaml: {self.tier} co_sign_when.{system_type} must be a list of role ids")
+            if system_type in self.types:
+                roles += extra
+        out: list[str] = []
+        for r in roles:
+            if r and r not in out:
+                out.append(r)
+        return out
+
+    def check_sign_off(self) -> dict | None:
+        """Compare the roles governance.yaml records as having signed the deployment approval with the
+        roles policy/tiers.yaml requires. The gate reads what is recorded; it cannot verify a signature."""
+        if SIGN_OFF_CONTROL not in self.required:
+            return None
+        required = self.required_signers()
+        if not required:
+            self.warn(f"policy/tiers.yaml names no {SIGN_OFF_DECISION} approver for {self.tier}; signers not checked")
+            return None
+        out = {"control": SIGN_OFF_CONTROL, "required": required, "recorded": None, "missing": [], "result": "pass"}
+        raw = self.gov.get("approvals", {})
+        if not isinstance(raw, dict):
+            self.fail(SIGN_OFF_CONTROL, "approvals must map a decision to a list of role ids")
+            out["result"] = "fail"
+            return out
+        if "approvals" in self.gov and not raw.get(SIGN_OFF_DECISION):
+            self.fail(SIGN_OFF_CONTROL, f"approvals.{SIGN_OFF_DECISION} is empty; list the roles that signed, or leave "
+                                        "approvals out before sign-off")
+            out["result"] = "fail"
+            return out
+        signed = raw.get(SIGN_OFF_DECISION)
+        if signed is None:
+            if self.phase == "pre-approval":
+                out["result"] = "pending"
+                out["missing"] = list(required)
+            else:
+                out["result"] = "not-recorded"
+                self.warn(f"approvals.{SIGN_OFF_DECISION} is not recorded, so the gate did not check that "
+                          f"{', '.join(required)} signed {SIGN_OFF_CONTROL}")
+            return out
+        if not (isinstance(signed, list) and all(isinstance(r, str) for r in signed)):
+            self.fail(SIGN_OFF_CONTROL, f"approvals.{SIGN_OFF_DECISION} must be a list of role ids")
+            out["result"] = "fail"
+            return out
+        out["recorded"] = signed
+        if self.fw.role_ids:
+            for r in signed:
+                if r not in self.fw.role_ids:
+                    self.warn(f"approvals.{SIGN_OFF_DECISION}: '{r}' is not a role id in policy/roles.yaml")
+        missing = [r for r in required if r not in signed]
+        out["missing"] = missing
+        if missing:
+            if self.phase == "pre-approval":
+                out["result"] = "pending"
+            else:
+                out["result"] = self.finding(SIGN_OFF_CONTROL, f"the {self.tier} deployment approval needs "
+                                             f"{', '.join(required)}; approvals.{SIGN_OFF_DECISION} does not record "
+                                             f"{', '.join(missing)}")
+        return out
 
     def check_non_waivable_list(self) -> None:
         documented = self.fw.documented_non_waivable()
@@ -712,10 +830,10 @@ class Gate:
             if not full.is_file():
                 self.finding("EV-001", f"eval report {path} not found")
             else:
-                out["report_sha256"] = sha256_file(full)
                 try:
+                    out["report_sha256"] = sha256_file(full)
                     report = json.loads(full.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError) as exc:
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                     self.finding("EV-001", f"eval report {path} is not valid JSON: {exc}")
                 if report is not None and not isinstance(report, dict):
                     self.finding("EV-001", f"eval report {path} must be a JSON object")
@@ -723,6 +841,12 @@ class Gate:
         if report is None:
             if "SR-002" in self.required:
                 self.finding("SR-002", "no readable eval report, so zero open Critical findings cannot be shown", waivable=False)
+            return out
+
+        version = report.get("schema_version", 1)
+        if not supported_version(version):
+            self.fail("EV-001", f"eval report schema_version {version!r} is not one this gate reads "
+                            f"({', '.join(map(str, SCHEMA_VERSIONS))})")
             return out
 
         if report.get("system_id") != self.system_id:
@@ -936,7 +1060,11 @@ class Gate:
             if n < min_cases:
                 entry["result"] = "reported"
                 continue
-            for mid, value in (seg.get("results") or {}).items():
+            if not isinstance(seg.get("results"), dict) or not seg["results"]:
+                entry["result"] = "fail"
+                self.finding("EV-001", f"segment '{name}' (n {n}) has no results to check")
+                continue
+            for mid, value in seg["results"].items():
                 fw = self.fw.metrics.get(mid)
                 thr = effective_thresholds.get(mid)
                 if fw is None or thr is None or not is_number(value):
@@ -1012,6 +1140,19 @@ class Gate:
 # Output
 # ---------------------------------------------------------------------------
 
+EVIDENCE_LINE = {
+    "complete": "a record is on file for every required control, or a recorded reason it does not apply",
+    "complete-with-exceptions": "a record is on file for every required control, except where a valid exception covers it",
+    "pending-sign-off": "everything is on file but the deployment sign-off, which comes after this run",
+    "incomplete": "a required control or a required signer has no record and no valid exception",
+}
+WHAT_PASS_MEANS = ("PASS means every required check passed or is covered by a valid exception. The gate does not "
+                   "judge whether a record is adequate or verify any signature; the DA-001 review and the approvers do.")
+
+SIGN_OFF_LABEL = {"pass": "all recorded", "pending": "to sign after this run", "not-recorded": "not recorded, not checked",
+                  "fail": "**missing a signer**", "excepted": "missing a signer, covered by an exception",
+                  "not-gated": "missing a signer (not gated)"}
+
 STATUS_LABEL = {"evidenced": "Evidenced", "excepted": "Excepted", "not-applicable": "Not applicable (claimed)",
                 "missing": "**Missing**", "pending-sign-off": "Pending sign-off", "recommended": "Recommended (no evidence)",
                 "recommended-evidenced": "Recommended (evidenced)"}
@@ -1028,6 +1169,11 @@ def render_markdown(res: dict) -> str:
     name = f" ({sysd['name']})" if sysd.get("name") else ""
     lines.append(f"System `{sysd['id']}`{name}, tier {sysd['tier']}, types: {', '.join(sysd['types']) or 'none'}. "
                  f"Phase: {res['phase']}. As of {res['as_of']}. Gate {res['gate']['version']}.")
+    ev_sum = res.get("evidence") or {}
+    if ev_sum:
+        lines += ["", f"Evidence: {ev_sum['status']}, meaning {EVIDENCE_LINE[ev_sum['status']]}."]
+    if res["result"] == "pass":
+        lines += ["", WHAT_PASS_MEANS]
     lines += ["", "| Check | Count |", "|---|---|",
               f"| Controls required for this system | {len(gated)} |",
               f"| Evidenced | {count('evidenced')} |",
@@ -1035,6 +1181,8 @@ def render_markdown(res: dict) -> str:
               f"| Covered by an exception | {count('excepted')} |",
               f"| Pending sign-off | {count('pending-sign-off')} |",
               f"| Missing | {count('missing')} |",
+              *([f"| Deployment signers (DA-002) | {', '.join(res['sign_off']['required'])}: "
+                 f"{SIGN_OFF_LABEL.get(res['sign_off']['result'], res['sign_off']['result'])} |"] if res.get("sign_off") else []),
               f"| Metrics checked | {len(metrics)} ({failing_metrics} failing) |",
               f"| Failures | {len(res['failures'])} |",
               f"| Warnings | {len(res['warnings'])} |", ""]
@@ -1095,7 +1243,8 @@ def render_markdown(res: dict) -> str:
 
 
 def error_result(message: str, phase: str, today: dt.date) -> dict:
-    return {"gate": {"name": "governance-gate", "version": GATE_VERSION}, "result": "fail", "phase": phase,
+    """The gate could not run. result stays "fail" for readers of gate 1.0.0 output; error is true."""
+    return {"gate": {"name": "governance-gate", "version": GATE_VERSION}, "result": "fail", "error": True, "phase": phase,
             "as_of": today.isoformat(), "generated_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
             "failures": [{"control": None, "message": message}], "warnings": []}
 
@@ -1113,16 +1262,17 @@ def main(argv=None) -> int:
     ap.add_argument("--quiet", action="store_true", help="print only the one-line result")
     args = ap.parse_args(argv)
 
-    today = to_date(args.today) if args.today else dt.datetime.now(dt.timezone.utc).date()
-    if today is None:
-        print(f"governance gate: error: --today {args.today!r} is not a YYYY-MM-DD date", file=sys.stderr)
-        return 1
+    utc_today = dt.datetime.now(dt.timezone.utc).date()
+    today = to_date(args.today) if args.today else utc_today
     try:
+        if today is None:
+            today = utc_today
+            raise GateError(f"--today {args.today!r} is not a YYYY-MM-DD date")
         gate = Gate(Path(args.governance), Path(args.framework).resolve() if args.framework else None,
                     args.framework_ref, args.phase, today)
         result = gate.run()
         summary = render_markdown(result)
-    except GateError as exc:
+    except (GateError, OSError) as exc:
         result = error_result(str(exc), args.phase, today)
         summary = f"## AI governance gate: FAIL\n\nThe gate could not run: {exc}\n"
 
@@ -1135,9 +1285,12 @@ def main(argv=None) -> int:
             fh.write(summary + "\n")
     if not args.quiet:
         print(summary)
+    if result.get("error"):
+        print(f"governance gate: ERROR, could not run ({result['failures'][0]['message']}); result written to {args.output}")
+        return EXIT_ERROR
     print(f"governance gate: {result['result'].upper()} ({len(result['failures'])} failures, "
           f"{len(result.get('warnings') or [])} warnings); result written to {args.output}")
-    return 0 if result["result"] == "pass" else 1
+    return EXIT_PASS if result["result"] == "pass" else EXIT_FAIL
 
 
 if __name__ == "__main__":
