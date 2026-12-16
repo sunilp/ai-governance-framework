@@ -111,7 +111,7 @@ prompts/
 
 - **Major version (v1 → v2):** Behavioral change: different output characteristics, new guardrails, different model target, or facts and policy terms added to or removed from the prompt. Requires full review. It is a [material change](../governance-operations/governance-workflow.md#stage-9-ongoing-governance), so it also triggers the re-tiering check and revalidation (RV-003).
 - **Minor version (v1.0 → v1.1):** Refinement: improved phrasing, additional examples, minor guardrail adjustments. Requires peer review (self-review at T4) and a passing evaluation suite at the pull request gate. It is not a material change on its own.
-- **Who decides.** The reviewer classifies the change, not the author. A change that moves any evaluation metric outside its run-to-run variation is major, whatever the author intended. When in doubt, it is major.
+- **Who decides.** The reviewer classifies the change, not the author. At T4, where the author self-reviews, the author classifies it and records the reason in the change record, and the RV-003 sample checks it later. A change that moves any evaluation metric outside its run-to-run variation is major, whatever the author intended. When in doubt, it is major.
 - **No unversioned changes.** Every prompt change creates a new version.
 
 ### Deployment

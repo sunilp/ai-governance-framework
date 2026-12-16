@@ -26,6 +26,7 @@ A minor release. It makes the reference gate say what a pass means, check the ro
 ### Fixed
 - **Example chronology.** The chatbot's eval report, dated 8 January 2026, cited the red-team RT-2026-CS-001 of 11 February. The note now cites only the November red-team; the February one stays in the case file's operations log.
 - **Placeholder labels.** The chatbot's `governance.yaml` says that all 44 evidence files are placeholders, not only the nine gaps. DA-003's placeholder says the example stores no `gate-result.json`, and where to see one.
+- **Who classifies a T4 prompt change.** The [versioning rules](framework/llm-lifecycle/prompt-engineering-standards.md#versioning-rules) said the reviewer classifies a change, never the author, while a T4 prompt is self-reviewed, so at T4 the two are one person. At T4 the author now classifies the change, records the reason in the change record, and the RV-003 sample checks it. The metric rule still makes a change major whoever classifies it. The [governance workflow](framework/governance-operations/governance-workflow.md#stage-9-ongoing-governance) also says a minor version is self-reviewed at T4, as 2.4.1 already said in the prompt standards.
 
 Control records changed: none. Policy changed: T1 `approvers.deployment` in tiers.yaml (same signers, now in data).
 
