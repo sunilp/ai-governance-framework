@@ -142,7 +142,7 @@ START: New AI system proposed
 
 ## Stage 4: Development & Prompt Engineering
 
-**What happens:** Model cards created documenting capabilities, limitations, and intended use. Prompts developed, version-controlled, and peer-reviewed. Guardrails implemented per tier requirements.
+**What happens:** Model cards created documenting capabilities, limitations, and intended use. Prompts developed, version-controlled, and peer-reviewed (self-reviewed at T4). Guardrails implemented per tier requirements.
 
 **Gate criteria:** Model card exists (all tiers), prompts version-controlled (all GenAI tiers), prompt review completed per tier (T1-T3), guardrails tested (T1/T2), data governance applied to training data.
 
@@ -272,7 +272,7 @@ Each row lists what the pack must contain at each tier. "Not required" means the
 | 5 | Architecture review record | AR-002 | Review board sign-off | Team-level design review | Not required | Not required |
 | 6 | Model selection record and vendor risk assessment (external models) | AR-004, AR-005 | Required | Required | Required | Model selection only (approved vendor) |
 | 7 | Model card and prompt version history | DE-001, DE-002 | Required | Required | Required | Required |
-| 8 | Prompt review record (GenAI) | DE-003 | Required | Required | Peer review record | Not required |
+| 8 | Prompt review record (GenAI) | DE-003 | Required | Required | Peer review record | Documented self-review, kept with the change record (DE-003 applies to T1 to T3) |
 | 9 | Guardrail configuration and test results (GenAI) | DE-004 | Required | Required | Not required | Not required |
 | 10 | Evaluation report | EV-001 to EV-009 | All eval types | Pre-release, safety, regression, bias, RAG retrieval (if RAG), dataset integrity, judge calibration | Pre-release, safety, RAG retrieval (if RAG), dataset integrity | Pre-release, safety (automated, 20+ cases), dataset integrity |
 | 11 | Validation report | (see Stage 5) | Full independent validation (MRM) | Reduced-scope independent validation | Peer review | Self-test |

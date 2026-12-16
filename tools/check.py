@@ -148,15 +148,32 @@ def check_schemas(data: dict, cards: dict, rep: Report) -> None:
             rep.error("schema", f"{rel(path)}: must be a mapping")
             continue
         validate(json.loads(json.dumps(doc, default=str)), "governance.schema.json", rel(path))
-        report = path.parent / str(doc.get("eval_report") or "")
+        if not integer_version(doc):
+            rep.error("schema", f"{rel(path)}: schema_version must be the integer 1")
         if "examples" in path.parts and doc.get("eval_report"):
-            if not report.is_file():
-                rep.error("schema", f"{rel(path)}: eval_report {doc['eval_report']} not found")
+            try:
+                report = (path.parent / str(doc["eval_report"])).resolve()
+                report.relative_to(ROOT)
+            except (OSError, ValueError):
+                rep.error("schema", f"{rel(path)}: eval_report {doc['eval_report']} is outside the repository")
                 continue
             try:
-                validate(json.loads(report.read_text(encoding="utf-8")), "eval-report.schema.json", rel(report))
-            except json.JSONDecodeError as exc:
-                rep.error("schema", f"{rel(report)}: not valid JSON: {exc}")
+                if not report.is_file():
+                    rep.error("schema", f"{rel(path)}: eval_report {doc['eval_report']} not found")
+                    continue
+                report_doc = json.loads(report.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                rep.error("schema", f"{rel(report)}: cannot be read as JSON: {exc}")
+                continue
+            validate(report_doc, "eval-report.schema.json", rel(report))
+            if isinstance(report_doc, dict) and not integer_version(report_doc):
+                rep.error("schema", f"{rel(report)}: schema_version must be the integer 1")
+
+
+def integer_version(doc: dict) -> bool:
+    """JSON Schema counts 1.0 as an integer; the gate does not, so check the type here."""
+    v = doc.get("schema_version", 1)
+    return isinstance(v, int) and not isinstance(v, bool) and v == 1
 
 
 def governance_files() -> list[Path]:

@@ -8,6 +8,22 @@ Control IDs are stable. A retired control keeps its ID, is marked retired in `co
 
 Regulatory documents carry a "Status as of" line. CI warns when one is older than 90 days and fails after 180 days.
 
+## 2.5.1 (16 December 2026)
+
+A patch from a review of the 2.5.0 changes. Gate version 1.1.1. No controls or thresholds changed.
+
+### Fixed
+- **Malformed signer policy.** A tier with no `approvers.deployment`, an empty, null or misspelled `co_sign_when`, or a signer role that `policy/roles.yaml` does not define now stops the gate with exit code 2. It used to drop the signers silently or crash.
+- **Exceptions not yet in force.** An exception whose start date is after the run date covers nothing yet: the gate warns and does not count it. It used to cover the failure already.
+- **Segments.** A segment large enough to gate fails EV-001 when none of its results is a number for a metric the report sets a threshold for. Before, a misspelled metric name passed with nothing checked. Use-case metrics are still reported per segment, not gated.
+- **Finding counts.** `critical_open` and `high_open` must be counts: a negative number or true/false fails SR-002, and no exception covers that.
+- **Exit codes.** An eval report that cannot be read, or that holds `null` instead of an object, fails EV-001 with exit code 1. An evidence file that cannot be read is reported as a problem, not a crash. A metric whose id is not text fails EV-001. A result that cannot be written exits 2. The README lists every case.
+- **Signer summary.** The summary names the signers still outstanding after a partial sign-off, and an empty or malformed `approvals.deployment` lists every required role as missing.
+- **Schemas.** `tools/check.py` requires `schema_version` to be the integer 1, since JSON Schema counts 1.0 as an integer and the gate refuses it. A metric that records `failures` must record `n`.
+- **check.py** reports an eval report outside the repository, unreadable or not UTF-8 as an error instead of crashing.
+- **T4 prompt review, carried through.** The prompt standards' principles, Stage 4 of the workflow and the minimum evidence pack now say a T4 prompt is self-reviewed, the record staying with the change. The prompt review checklist and the CODEOWNERS table say the extra T1 and T2 sign-offs are for a new prompt or a major version; a minor version takes one peer, or self-review at T4. The classification rule reads: at T1 to T3 the reviewer classifies, at T4 the author does and records why, and RV-003 checks it if sampled.
+- **Tests.** Eight more, 48 in all.
+
 ## 2.5.0 (16 December 2026)
 
 A minor release. It makes the reference gate say what a pass means, check the roles recorded as signing the deployment approval, and tell "could not run" apart from "failed". It came from an outside review of the framework and the Lab guide built on it. No controls were added or retired, and no threshold changed.

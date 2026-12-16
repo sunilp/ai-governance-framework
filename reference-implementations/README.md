@@ -161,10 +161,10 @@ A JSON file produced by the evaluation pipeline. Values are fractions (0.01 mean
 
 - **`gate-result.json`**: result, phase, system, framework path, ref and digest, SHA-256 of `governance.yaml`, the status and evidence hashes of every control checked, each metric with its bound and threshold, exceptions, failures and warnings, and `evidence_pack_sha256` over all evidence hashes. Store it with the release as DA-003 evidence and tag the model version with it ([model registry](model-registry.md)).
   - `evidence` says what the evidence amounts to, apart from the result: `complete`, `complete-with-exceptions`, `pending-sign-off` or `incomplete`, with the counts. A pass can carry exceptions or a pending sign-off, and a fail can come with complete evidence and a failing metric. `judged` is always false: the gate never judges a record.
-  - `sign_off` lists the deployment signers the tier requires, those recorded and those missing. `evidence.signers` and `evidence.signers_outstanding` repeat the outcome, so the evidence status and its counts agree.
+  - `sign_off` lists the deployment signers the tier requires, those recorded and those missing. `evidence.signers` and `evidence.signers_outstanding` repeat the outcome. The other counts in `evidence` are of controls, so a pending signer can show a `pending-sign-off` status with a `pending_sign_off` count of zero.
   - When the gate cannot run, `result` is `fail` as before and `error` is true.
 - **Markdown summary**: written to `$GITHUB_STEP_SUMMARY` when set, and to stdout. It says what the evidence amounts to and, on a pass, what a pass does not mean. Then it lists failures, the not-applicable claims for the approver to confirm, the metric table and the full control list.
-- **Exit code**: 0 when the gate passes, 1 when it fails, 2 when it cannot run: `governance.yaml` or the framework copy cannot be read, `governance.yaml` has a schema version the gate does not read, or `--today` is not a date. Problems with the eval report fail EV-001 and exit 1, as before. Gate 1.0.0 returned 1 whenever it could not run.
+- **Exit code**: 0 when the gate passes, 1 when it fails, 2 when it cannot run: `governance.yaml` or the framework copy cannot be read, `governance.yaml` has a schema version the gate does not read, `--today` is not a date, the tier policy's deployment signers are missing or malformed, or the result cannot be written. A command-line usage error also exits 2, from the argument parser, without writing `gate-result.json`. Problems with the eval report, including one that cannot be read, fail EV-001 and exit 1. Gate 1.0.0 returned 1 whenever it could not run.
 
 ### What the Gate Does Not Do
 
@@ -182,7 +182,7 @@ python reference-implementations/governance-gate/gate.py examples/customer-servi
 python -m unittest discover -s reference-implementations/governance-gate/tests -v
 ```
 
-The 40 tests build a small synthetic framework, so they do not move when the real thresholds change. They cover a pass, missing and empty evidence, a valid exception, an expired exception, a wrong-tier approver, a renewal approver, an exception over 90 days, a non-waivable control with an exception (still fails), an open Critical finding with an exception (still fails), an open High finding with an exception (passes), a T1 metric that fails on the bound while passing on the point estimate, the same counts passing at T3, a use-case metric gated on the bound, an undersized suite, a missing required metric, the PM-006 tier limit, the agentic tier floor, not-applicable claims, the pre-approval phase, a report for another system, the job summary, and the non-waivable list read from the workflow. Since gate 1.1.0 they also cover the deployment signers (the DPO pending before sign-off, a missing DPO failing, no DPO needed without personal data, signers not recorded), a changed evidence file changing the pack digest, a zero cap failing on one unsafe action, a segment reported at 99 cases and gated at 100, an exception valid on its expiry day and expired the day after, an empty `approvals` block failing, unknown and boolean schema versions and a bad `--today` stopping the gate with exit code 2, a gated segment with no results failing, and the summary saying what a pass means. The last test runs the gate on the chatbot example against the real framework.
+The 48 tests build a small synthetic framework, so they do not move when the real thresholds change. They cover a pass, missing and empty evidence, a valid exception, an expired exception, a wrong-tier approver, a renewal approver, an exception over 90 days, a non-waivable control with an exception (still fails), an open Critical finding with an exception (still fails), an open High finding with an exception (passes), a T1 metric that fails on the bound while passing on the point estimate, the same counts passing at T3, a use-case metric gated on the bound, an undersized suite, a missing required metric, the PM-006 tier limit, the agentic tier floor, not-applicable claims, the pre-approval phase, a report for another system, the job summary, and the non-waivable list read from the workflow. Since gate 1.1.0 they also cover the deployment signers (the DPO pending before sign-off, a missing DPO failing, no DPO needed without personal data, signers not recorded), a changed evidence file changing the pack digest, a zero cap failing on one unsafe action, a segment reported at 99 cases and gated at 100, an exception valid on its expiry day and expired the day after, an empty `approvals` block failing, unknown and boolean schema versions and a bad `--today` stopping the gate with exit code 2, a gated segment with no results failing, and the summary saying what a pass means. Gate 1.1.1 adds a malformed signer policy stopping the gate, T2 signers without the DPO, a partial sign-off listing only the outstanding role, an exception that starts after the run date, finding counts that are not counts, a segment with no metric from the report (a segment with only use-case metrics still passes), and a null report or a non-text metric id failing without a crash. The last test runs the gate on the chatbot example against the real framework.
 
 ### Example Run: Customer Service Chatbot
 
@@ -199,7 +199,7 @@ Output, with the collapsed list of all 47 controls and their evidence paths left
 ```markdown
 ## AI governance gate: PASS
 
-System `cs-assistant-retail-v1.2` (Retail Banking Customer Service Assistant), tier T1, types: customer-facing, external-data-flow, external-model, genai, personal-data, rag. Phase: pre-deploy. As of 2026-12-16. Gate 1.1.0.
+System `cs-assistant-retail-v1.2` (Retail Banking Customer Service Assistant), tier T1, types: customer-facing, external-data-flow, external-model, genai, personal-data, rag. Phase: pre-deploy. As of 2026-12-16. Gate 1.1.1.
 
 Evidence: complete, meaning a record is on file for every required control, or a recorded reason it does not apply.
 
@@ -266,7 +266,7 @@ Keep prompts in a `prompts/` directory, so the commit history is the prompt vers
 /prompts/ @your-org/prompt-engineering-leads
 ```
 
-Then protect the default branch (branch protection rule or ruleset): require a pull request, require review from Code Owners, dismiss stale approvals when new commits are pushed, and set the required approvals by tier from `approvers.prompt_review` in [tiers.yaml](../policy/tiers.yaml):
+Then protect the default branch (branch protection rule or ruleset): require a pull request, require review from Code Owners at T1 to T3, dismiss stale approvals when new commits are pushed, and set the required approvals by tier from `approvers.prompt_review` in [tiers.yaml](../policy/tiers.yaml):
 
 | Tier | Prompt review | Repository setting |
 |---|---|---|
@@ -274,6 +274,8 @@ Then protect the default branch (branch protection rule or ruleset): require a p
 | T2 | Peer review + prompt engineering lead | 2 approvals including a code owner |
 | T3 | Peer review | 1 approval |
 | T4 | Self-review | Pull request recorded; no approval required |
+
+The table is for a new prompt or a major version. A minor version takes one peer approval at T1 to T3, and self-review at T4.
 
 GitHub accepts an approval from any one of the owners listed for a path, so CODEOWNERS cannot require two different teams on the same file. At T1, record the security review and AI Risk sign-off in the [prompt review checklist](../templates/prompt-review-checklist.md) and list it as DE-003 evidence; the pull request URL goes in the same record. Code owners need write access, and the CODEOWNERS file must be on the pull request's base branch.
 

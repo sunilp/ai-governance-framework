@@ -112,3 +112,5 @@ Prompt review is control DE-003 (owner: AI lead). Required sign-offs per tier ar
 | Security reviewer | T1 | | | [ ] |
 | AI Risk | T1 | | | [ ] |
 | Author (self-review) | T4 | | | [ ] |
+
+The prompt engineering lead, security and AI Risk sign-offs are for a new prompt or a major version. A minor version takes the peer reviewer only, or the author's self-review at T4.
